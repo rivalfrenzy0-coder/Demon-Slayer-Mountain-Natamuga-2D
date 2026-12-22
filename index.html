@@ -1,0 +1,550 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Demon Slayer Demo 2</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#10131c;color:white;font-family:Arial;touch-action:none}
+#wrap{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:7px}
+#top{width:min(960px,100%);display:flex;justify-content:space-between;font-size:12px;margin-bottom:5px;gap:5px}
+#game{width:min(960px,100%);aspect-ratio:16/9;max-height:68vh;background:#172334;border:2px solid #65758b;image-rendering:pixelated}
+#hint{font-size:10px;color:#ccd5e2;text-align:center;margin:5px}
+#switches{display:flex;gap:5px;flex-wrap:wrap;justify-content:center;margin:5px}
+#switches button{font-size:11px;height:32px;min-width:65px}
+#controls{width:min(960px,100%);display:flex;justify-content:space-between;gap:8px;margin-top:5px}
+.pad,.actions{display:flex;gap:7px}
+button{border:2px solid #8596ae;background:#26354a;color:white;border-radius:11px;min-width:48px;height:51px;font-size:20px;font-weight:bold;touch-action:none}
+button:active,.pressed{background:#557394;transform:translateY(2px)}
+#attack{background:#8b3039}#special{background:#8a5425}
+#overlay{position:fixed;inset:0;background:#080c14ee;display:flex;align-items:center;justify-content:center;padding:15px;z-index:5}
+.panel{width:min(480px,100%);background:#1b293b;border:2px solid #8da2bd;border-radius:15px;padding:19px;text-align:center}
+.panel h1{font-size:22px;margin:0 0 9px}
+.panel p{color:#d4deea;font-size:14px;line-height:1.5}
+.panel button{height:auto;padding:12px 22px;font-size:15px;background:#8b3039}
+.small{font-size:11px;color:#9fb0c4}
+@media(min-width:700px){#controls{display:none}}
+</style>
+</head>
+<body>
+<div id="wrap">
+ <div id="top"><b>⚔ DEMON SLAYER: MOUNT NATAGUMO</b><span id="stats">READY</span></div>
+ <canvas id="game" width="480" height="270"></canvas>
+ <div id="hint">Move ◀ ▶ / A D · Jump Space · Attack Z · Special X</div>
+ <div id="switches">
+  <button data-switch="tanjiro">1 TANJIRO</button>
+  <button data-switch="nezuko">2 NEZUKO</button>
+  <button data-switch="zenitsu">3 ZENITSU</button>
+  <button data-switch="inosuke">4 INOSUKE</button>
+ </div>
+ <div id="controls">
+  <div class="pad"><button data-key="left">◀</button><button data-key="right">▶</button></div>
+  <div class="actions">
+   <button data-key="jump">⬆</button>
+   <button id="attack" data-key="attack">⚔</button>
+   <button id="special" data-key="special">✦</button>
+  </div>
+ </div>
+</div>
+
+<div id="overlay">
+ <div class="panel">
+  <h1>DEMON SLAYER<br>🌙 MOUNT NATAGUMO</h1>
+  <p>Four demon slayers. Four battles. Switch characters whenever you want!</p>
+  <p><b>Bosses:</b><br>Mother Spider Demon · Brother Spider Demon<br>Father Spider Demon · Rui</p>
+  <button id="start">START DEMO 2</button>
+  <p class="small">Original fan-made pixel adventure</p>
+ </div>
+</div>
+
+<script>
+(()=>{
+const canvas=document.getElementById("game");
+const ctx=canvas.getContext("2d");
+const stats=document.getElementById("stats");
+const overlay=document.getElementById("overlay");
+ctx.imageSmoothingEnabled=false;
+
+const keys={left:false,right:false,jump:false,attack:false,special:false};
+let started=false,paused=false,frame=0,scene="mountain";
+let active="tanjiro",effects=[],cutscene=null,dialogueStep=0;
+let attackTimer=0,specialTimer=0,waterCharge=100,waterCooldown=0;
+let bossHitFlash=0,aiCooldown=0,ending=false;
+let lastBossHit=0;
+
+const characters={
+ tanjiro:{name:"Tanjiro",x:65,y:188,hp:3,max:3,color:"#176b49",facing:1,inv:0,unlocked:false,vy:0},
+ nezuko:{name:"Nezuko",x:95,y:188,hp:3,max:3,color:"#bd6687",facing:1,inv:0,unlocked:false,vy:0},
+ zenitsu:{name:"Zenitsu",x:65,y:188,hp:3,max:3,color:"#d5a52c",facing:1,inv:0,unlocked:false,vy:0},
+ inosuke:{name:"Inosuke",x:65,y:188,hp:3,max:3,color:"#648a9c",facing:1,inv:0,unlocked:false,vy:0}
+};
+
+const bosses={
+ mother:{name:"Mother Spider Demon",area:"mountain",hp:100,max:100,defeated:false,x:365,attack:0},
+ brother:{name:"Brother Spider Demon",area:"forest",hp:100,max:100,defeated:false,x:365,attack:0},
+ father:{name:"Father Spider Demon",area:"river",hp:100,max:100,defeated:false,x:365,attack:0},
+ rui:{name:"Rui",area:"mountain",hp:150,max:150,defeated:false,locked:true,x:365,attack:0}
+};
+
+function getPlayer(){return characters[active]}
+function getScene(){
+ if(active==="zenitsu")return "forest";
+ if(active==="inosuke")return "river";
+ return "mountain";
+}
+function currentBoss(){
+ if(active==="zenitsu")return bosses.brother;
+ if(active==="inosuke")return bosses.father;
+ return bosses.mother.defeated?bosses.rui:bosses.mother;
+}
+function rect(x,y,w,h,color){
+ ctx.fillStyle=color;
+ ctx.fillRect(Math.round(x),Math.round(y),w,h);
+}
+function txt(t,x,y,size=10,color="white"){
+ ctx.fillStyle=color;
+ ctx.font=size+"px monospace";
+ ctx.fillText(t,x,y);
+}
+function soundEffect(freq=300,duration=.08,type="square"){
+ try{
+  const ac=new (window.AudioContext||window.webkitAudioContext)();
+  const o=ac.createOscillator(),g=ac.createGain();
+  o.type=type;o.frequency.value=freq;
+  g.gain.setValueAtTime(.07,ac.currentTime);
+  g.gain.exponentialRampToValueAtTime(.001,ac.currentTime+duration);
+  o.connect(g);g.connect(ac.destination);
+  o.start();o.stop(ac.currentTime+duration);
+  o.onended=()=>ac.close();
+ }catch(e){}
+}
+function burst(x,y,color,count=12){
+ for(let i=0;i<count;i++){
+  effects.push({x,y,vx:(Math.random()-.5)*5,vy:(Math.random()-.5)*5,life:22,color,size:2+Math.random()*3});
+ }
+}
+function showMessage(title,message,button,action){
+ paused=true;
+ overlay.style.display="flex";
+ overlay.innerHTML='<div class="panel"><h1>'+title+'</h1><p>'+message+'</p><button id="resume">'+button+'</button></div>';
+ document.getElementById("resume").onclick=()=>{
+  overlay.style.display="none";
+  paused=false;
+  if(action)action();
+ };
+}
+function updateSwitchButtons(){
+ document.querySelectorAll("[data-switch]").forEach(b=>{
+  b.style.background=b.dataset.switch===active?"#8b3039":"#26354a";
+ });
+}
+function switchCharacter(name){
+ if(!characters[name]||cutscene)return;
+ active=name;
+ scene=getScene();
+ Object.keys(keys).forEach(k=>keys[k]=false);
+ updateSwitchButtons();
+}
+function resetBoss(b){
+ if(!b||b.defeated)return;
+ b.hp=b.max;
+ b.attack=0;
+}
+function respawn(){
+ const p=getPlayer();
+ const b=currentBoss();
+ p.hp=p.max;
+ p.x=65;p.y=188;p.vy=0;
+ p.inv=100;
+ attackTimer=0;specialTimer=0;
+ resetBoss(b);
+ effects=[];
+ showMessage(
+  "RESPAWN!",
+  p.name+" has returned to the checkpoint. "+(b&&!b.defeated?b.name+" has recovered to full health.":"Your cleared boss remains defeated."),
+  "FIGHT AGAIN"
+ );
+ soundEffect(240,.25,"sine");
+}
+function finishGame(){
+ ending=true;
+ showMessage(
+  "MOUNT NATAGUMO CLEARED!",
+  "Tanjiro and Nezuko defeated Rui! All four battles are complete.",
+  "PLAY AGAIN",
+  ()=>{
+   resetGame();
+   started=true;
+   updateSwitchButtons();
+  }
+ );
+}
+function resetGame(){
+ for(const k in bosses){
+  bosses[k].hp=bosses[k].max;
+  bosses[k].defeated=false;
+  bosses[k].attack=0;
+ }
+ bosses.rui.locked=true;
+ for(const k in characters){
+  const p=characters[k];
+  p.hp=p.max;p.inv=0;p.x=65;p.y=188;p.vy=0;p.facing=1;
+  p.unlocked=false;
+ }
+ active="tanjiro";
+ effects=[];
+ ending=false;
+ waterCharge=100;waterCooldown=0;
+ attackTimer=0;specialTimer=0;
+}
+function defeatBoss(b){
+ if(b.defeated)return;
+ b.hp=0;b.defeated=true;
+ burst(b.x,170,"#fff2b0",30);
+ soundEffect(500,.3,"sawtooth");
+ if(b===bosses.mother){
+  bosses.rui.locked=false;
+  showMessage("MOTHER DEFEATED!","The path to Rui is now open. Switch between Tanjiro and Nezuko to continue.","CONTINUE");
+ }else if(b===bosses.brother){
+  showMessage("BROTHER DEFEATED!","Zenitsu has won his battle in the spider forest.","CONTINUE");
+ }else if(b===bosses.father){
+  showMessage("FATHER DEFEATED!","Inosuke has won his battle beside the river.","CONTINUE");
+ }else if(b===bosses.rui){
+  finishGame();
+ }
+}
+function damageBoss(amount){
+ const b=currentBoss();
+ if(!b||b.defeated||b.locked)return;
+ b.hp=Math.max(0,b.hp-amount);
+ bossHitFlash=7;
+ burst(b.x,174,"#ffb0b0",5);
+ soundEffect(170,.07);
+ if(b===bosses.rui){
+  if(b.hp<=b.max*.55&&!characters.tanjiro.unlocked&&!cutscene){
+   beginCutscene("sun");
+   return;
+  }
+  if(b.hp<=b.max*.25&&characters.tanjiro.unlocked&&!characters.nezuko.unlocked&&!cutscene){
+   beginCutscene("blood");
+   return;
+  }
+ }
+ if(b.hp<=0)defeatBoss(b);
+}
+
+// Awakening scenes
+function beginCutscene(which){
+ cutscene=which;
+ dialogueStep=0;
+ paused=true;
+ overlay.style.display="flex";
+ showCutscenePage();
+}
+function showCutscenePage(){
+ const pages=cutscene==="sun"?[
+  ["TANJIRO","Father... I can't give up!"],
+  ["A MEMORY","Tanjiro remembers his father performing the sacred dance beneath the night sky."],
+  ["HINOKAMI KAGURA","The memory becomes clear. A new breathing technique awakens!"]
+ ]:[
+  ["NEZUKO","Tanjiro...! I won't let Rui hurt you!"],
+  ["AWAKENING","Nezuko's demon power surges with a brilliant crimson flame."],
+  ["BLOOD DEMON ART","Exploding Blood is now unlocked!"]
+ ];
+ const page=pages[dialogueStep];
+ const icon=cutscene==="sun"?"☀️🔥":"🩸🔥";
+ overlay.innerHTML='<div class="panel"><h1>'+page[0]+'</h1><p>'+page[1]+'</p><div style="font-size:34px;margin:12px">'+icon+'</div><button id="next">NEXT</button></div>';
+ document.getElementById("next").onclick=()=>{
+  dialogueStep++;
+  if(dialogueStep>=pages.length){
+   const awakened=cutscene;
+   if(awakened==="sun")characters.tanjiro.unlocked=true;
+   else characters.nezuko.unlocked=true;
+   cutscene=null;
+   paused=false;
+   overlay.style.display="none";
+   burst(getPlayer().x+10,170,awakened==="sun"?"#ff9b31":"#f05b72",25);
+   soundEffect(650,.3,"sawtooth");
+  }else showCutscenePage();
+ };
+}
+
+// Backgrounds
+function background(){
+ scene=getScene();
+ if(scene==="mountain"){
+  rect(0,0,480,270,"#18283a");
+  rect(375,23,27,27,"#eee6bd");
+  for(let i=0;i<25;i++)rect((i*73)%480,(i*31)%100,2,2,"#d7e3ed");
+  for(let i=0;i<12;i++){
+   let xx=i*45-10;
+   rect(xx,95,9,130,"#142e30");
+   rect(xx-13,82,35,39,"#1b4039");
+   rect(xx-8,67,24,27,"#225044");
+  }
+  rect(0,218,480,52,"#344335");
+  rect(0,218,480,4,"#69704c");
+  txt("MOUNT NATAGUMO",8,14,9,"#c9d7e8");
+ }else if(scene==="forest"){
+  rect(0,0,480,270,"#101d2d");
+  for(let i=0;i<14;i++){
+   let xx=i*38-5;
+   rect(xx,40,8,185,"#101d20");
+   rect(xx-12,34,32,42,"#1c3d35");
+   rect(xx-8,12,25,35,"#244b3c");
+  }
+  rect(0,218,480,52,"#26382e");
+  rect(0,218,480,4,"#526347");
+  txt("SPIDER FOREST",8,14,9,"#c9d7e8");
+ }else{
+  rect(0,0,480,270,"#1a3444");
+  for(let i=0;i<12;i++){
+   let xx=i*47;
+   rect(xx,70,8,150,"#18332d");
+   rect(xx-12,55,32,40,"#28503b");
+  }
+  rect(0,195,480,28,"#397a91");
+  for(let i=0;i<12;i++)rect((i*53+frame*2)%500,205+(i%3)*5,18,2,"#8cc9d1");
+  rect(0,223,480,47,"#4d493b");
+  txt("RIVERBANK",8,14,9,"#d5e9ee");
+ }
+}
+function drawPerson(p,name){
+ const a=Math.round(p.x),b=Math.round(p.y);
+ rect(a-3,b+28,24,3,"#101820");
+ rect(a+4,b+21,4,8,"#27313b");rect(a+11,b+21,4,8,"#27313b");
+ rect(a+3,b+27,6,3,"#d8d8d2");rect(a+10,b+27,6,3,"#d8d8d2");
+ rect(a+2,b+8,14,15,p.color);
+ if(name==="tanjiro"){
+  for(let yy=0;yy<3;yy++)for(let xx=0;xx<3;xx++)if((xx+yy)%2===0)rect(a+2+xx*5,b+8+yy*5,5,5,"#172d28");
+ }
+ if(name==="nezuko"){
+  rect(a+2,b+10,14,5,"#e6b1c5");
+  rect(a+1,b+7,3,16,"#362338");
+  rect(a+14,b+7,3,16,"#362338");
+ }
+ if(name==="zenitsu"){
+  rect(a+1,b+9,16,13,"#d6b43e");
+  for(let i=0;i<3;i++)rect(a+2+i*5,b+10,3,3,"#f4e4a1");
+ }
+ if(name==="inosuke"){
+  rect(a+4,b+5,11,8,"#a5b9c2");
+  rect(a+5,b-2,10,10,"#b9c7ce");
+  rect(a+3,b-4,14,5,"#526f82");
+ }
+ rect(a+5,b-2,11,10,name==="inosuke"?"#b9c7ce":"#e9b48b");
+ rect(a+4,b-4,13,5,name==="zenitsu"?"#d6b43e":name==="nezuko"?"#39243b":"#251c1c");
+ rect(a+5,b+1,2,2,"#29202a");rect(a+13,b+1,2,2,"#29202a");
+ if(name==="tanjiro"&&p.unlocked)rect(a+14,b-3,4,4,"#e95c36");
+ if(name==="nezuko"&&p.unlocked)rect(a+1,b-6,4,4,"#f05b72");
+ rect(a+(p.facing>0?14:-3),b+16,12,2,"#dce8ef");
+}
+function drawBoss(b){
+ if(!b||b.defeated)return;
+ const a=b.x,y=166;
+ let color=b.name==="Rui"?"#e4d8df":b.name.includes("Mother")?"#a75e77":b.name.includes("Brother")?"#9a4d69":"#65545c";
+ if(bossHitFlash>0)color="#fff";
+ rect(a+2,y+3,42,38,color);
+ rect(a+7,y-10,30,18,color);
+ rect(a+8,y-12,7,9,"#d9c3a5");rect(a+29,y-12,7,9,"#d9c3a5");
+ rect(a+12,y-4,4,3,"#ffdf82");rect(a+29,y-4,4,3,"#ffdf82");
+ rect(a+9,y+39,9,10,"#29252e");rect(a+29,y+39,9,10,"#29252e");
+ if(b.name==="Rui"){
+  for(let i=0;i<5;i++)rect(a-8+i*12,y-20-i%2*7,2,45,"#e8dce8");
+ }
+ if(bossHitFlash>0)bossHitFlash--;
+}
+function drawEffects(){
+ for(const e of effects){
+  rect(e.x,e.y,e.size,e.size,e.color);
+  e.x+=e.vx;e.y+=e.vy;e.life--;
+ }
+ effects=effects.filter(e=>e.life>0);
+}
+function drawSpecialEffect(){
+ const p=getPlayer(),cx=p.x+10,cy=p.y+15;
+ if(specialTimer<=0)return;
+ if(active==="tanjiro"){
+  if(p.unlocked){
+   ctx.strokeStyle="#ff8b32";ctx.lineWidth=5;
+   ctx.beginPath();ctx.arc(cx+p.facing*24,cy,43,-1.3,1.3);ctx.stroke();
+   ctx.strokeStyle="#ffe59a";ctx.lineWidth=2;
+   ctx.beginPath();ctx.arc(cx+p.facing*24,cy,35,-1.3,1.3);ctx.stroke();
+   for(let i=0;i<12;i++)rect(cx+p.facing*(i*6),cy-25+Math.sin(i)*20,3,3,"#ffb33d");
+  }else{
+   ctx.strokeStyle="#48c9f0";ctx.lineWidth=4;
+   ctx.beginPath();ctx.arc(cx+p.facing*20,cy,37,1.1,2.9);ctx.stroke();
+   ctx.strokeStyle="#d8faff";ctx.lineWidth=2;
+   ctx.beginPath();ctx.arc(cx+p.facing*20,cy,28,1.1,2.9);ctx.stroke();
+  }
+ }else if(active==="nezuko"){
+  for(let i=0;i<14;i++){
+   const ang=i*Math.PI/7+frame*.1;
+   rect(cx+Math.cos(ang)*specialTimer*2,cy+Math.sin(ang)*specialTimer,4,4,"#ff5776");
+  }
+ }else if(active==="zenitsu"){
+  rect(cx-8,cy-5,65,5,"#fff4a1");
+  rect(cx-8,cy+4,65,3,"#f4d64a");
+  for(let i=0;i<5;i++)rect(cx+i*13,cy-14+(i%2)*24,4,12,"#fff6b0");
+ }else{
+  ctx.strokeStyle="#b9d5e3";ctx.lineWidth=4;
+  ctx.beginPath();ctx.arc(cx,cy,35,frame*.5,frame*.5+5.5);ctx.stroke();
+ }
+}
+
+// Nezuko reacts immediately when Tanjiro is hit.
+function nezukoCounter(){
+ if(aiCooldown>0||bosses.mother.defeated&&bosses.rui.defeated)return;
+ aiCooldown=75;
+ const b=bosses.mother.defeated?bosses.rui:bosses.mother;
+ if(!b.defeated){
+  burst(b.x-5,175,"#ef7896",14);
+  b.hp=Math.max(0,b.hp-7);
+  soundEffect(430,.12);
+  if(b.hp<=0)defeatBoss(b);
+ }
+}
+function update(){
+ if(!started||paused)return;
+ frame++;
+ const p=getPlayer(),b=currentBoss();
+ scene=getScene();
+ if(p.inv>0)p.inv--;
+ if(waterCooldown>0)waterCooldown--;
+ if(waterCharge<100)waterCharge=Math.min(100,waterCharge+.12);
+ if(aiCooldown>0)aiCooldown--;
+ p.vx=0;
+ if(keys.left){p.vx=-2.2;p.facing=-1}
+ if(keys.right){p.vx=2.2;p.facing=1}
+ p.x=Math.max(4,Math.min(450,p.x+p.vx));
+ if(keys.jump&&p.y>=188){p.vy=-6.8;keys.jump=false}
+ p.vy=(p.vy||0)+.32;
+ p.y+=p.vy;
+ if(p.y>=188){p.y=188;p.vy=0}
+ if(keys.attack&&attackTimer<=0){
+  attackTimer=12;keys.attack=false;
+  if(b&&!b.defeated&&Math.abs(p.x-b.x)<105)damageBoss(5);
+  burst(p.x+20*p.facing,p.y+14,"#e9eefa",4);
+ }
+ if(attackTimer>0)attackTimer--;
+ if(keys.special&&specialTimer<=0){
+  keys.special=false;
+  if(active==="tanjiro"){
+   if(p.unlocked){
+    specialTimer=30;damageBoss(22);soundEffect(700,.2,"sawtooth");
+   }else if(waterCharge>=30&&waterCooldown<=0){
+    waterCharge-=30;waterCooldown=40;specialTimer=22;damageBoss(14);soundEffect(420,.2);
+   }
+  }else if(active==="nezuko"){
+   if(p.unlocked){
+    specialTimer=25;damageBoss(20);
+    burst(p.x+20,p.y+15,"#f24e70",22);
+    soundEffect(520,.2);
+   }else{
+    specialTimer=10;soundEffect(180,.1);
+   }
+  }else if(active==="zenitsu"){
+   const wasNear=b&&!b.defeated&&Math.abs(p.x-b.x)<130;
+   specialTimer=22;
+   burst(p.x+30*p.facing,p.y+15,"#fff19a",18);
+   if(wasNear)damageBoss(24);
+   p.x=Math.max(4,Math.min(450,p.x+p.facing*75));
+   soundEffect(850,.2,"sawtooth");
+  }else{
+   specialTimer=25;
+   if(b&&!b.defeated&&Math.abs(p.x-b.x)<130)damageBoss(18);
+   burst(p.x+20,p.y+15,"#d5e7ef",18);
+   soundEffect(300,.2);
+  }
+ }
+ if(specialTimer>0)specialTimer--;
+
+ // Boss attack and player damage.
+ if(b&&!b.defeated){
+  b.attack++;
+  if(b.attack>95){
+   b.attack=0;
+   if(Math.abs(p.x-b.x)<180&&p.inv<=0){
+    p.hp--;
+    p.inv=90;
+    burst(p.x+9,p.y+12,"#dba0a8",7);
+    soundEffect(100,.15);
+    if(active==="tanjiro")nezukoCounter();
+    if(p.hp<=0)respawn();
+   }
+  }
+ }
+ stats.textContent=p.name+" ♥ "+p.hp+"/"+p.max+" | "+b.name+" | "+(b.defeated?"DEFEATED":Math.ceil(b.hp)+" HP");
+}
+function render(){
+ background();
+ const b=currentBoss();
+ if(scene==="mountain"){
+  drawPerson(characters.tanjiro,"tanjiro");
+  drawPerson(characters.nezuko,"nezuko");
+ }else{
+  drawPerson(getPlayer(),active);
+ }
+ drawBoss(b);
+ drawSpecialEffect();
+ drawEffects();
+ if(b&&!b.defeated){
+  rect(140,24,200,9,"#101820");
+  rect(141,25,Math.floor(198*b.hp/b.max),7,"#c13c55");
+  txt(b.name.toUpperCase(),145,18,8,"#fff");
+ }
+ if(scene==="mountain"&&active==="tanjiro"){
+  txt("WATER BREATHING",8,254,8,"#9deaff");
+  rect(105,247,100,7,"#101820");
+  rect(106,248,Math.floor(waterCharge),5,"#27b9e8");
+  if(characters.tanjiro.unlocked)txt("HINOKAMI KAGURA UNLOCKED",225,254,7,"#ffb04c");
+ }
+ if(characters.nezuko.unlocked&&scene==="mountain")txt("BLOOD DEMON ART READY",245,264,7,"#ff8299");
+ txt("SWITCH CHARACTERS ANYTIME",8,267,7,"#b8c8d2");
+}
+function loop(){update();render();requestAnimationFrame(loop)}
+
+document.getElementById("start").onclick=()=>{
+ overlay.style.display="none";
+ started=true;
+ updateSwitchButtons();
+};
+document.querySelectorAll("[data-switch]").forEach(btn=>{
+ btn.onclick=()=>switchCharacter(btn.dataset.switch);
+});
+document.querySelectorAll("[data-key]").forEach(btn=>{
+ const k=btn.dataset.key;
+ const down=e=>{e.preventDefault();keys[k]=true;btn.classList.add("pressed")};
+ const up=e=>{e.preventDefault();keys[k]=false;btn.classList.remove("pressed")};
+ btn.addEventListener("pointerdown",down);
+ btn.addEventListener("pointerup",up);
+ btn.addEventListener("pointercancel",up);
+ btn.addEventListener("pointerleave",up);
+});
+addEventListener("keydown",e=>{
+ if(e.repeat)return;
+ if(["ArrowLeft","a","A"].includes(e.key))keys.left=true;
+ if(["ArrowRight","d","D"].includes(e.key))keys.right=true;
+ if([" ","ArrowUp","w","W"].includes(e.key)){keys.jump=true;e.preventDefault()}
+ if(["z","Z","Enter"].includes(e.key))keys.attack=true;
+ if(["x","X"].includes(e.key))keys.special=true;
+ if(e.key==="1")switchCharacter("tanjiro");
+ if(e.key==="2")switchCharacter("nezuko");
+ if(e.key==="3")switchCharacter("zenitsu");
+ if(e.key==="4")switchCharacter("inosuke");
+});
+addEventListener("keyup",e=>{
+ if(["ArrowLeft","a","A"].includes(e.key))keys.left=false;
+ if(["ArrowRight","d","D"].includes(e.key))keys.right=false;
+ if([" ","ArrowUp","w","W"].includes(e.key))keys.jump=false;
+ if(["z","Z","Enter"].includes(e.key))keys.attack=false;
+ if(["x","X"].includes(e.key))keys.special=false;
+});
+document.addEventListener("contextmenu",e=>e.preventDefault());
+loop();
+})();
+</script>
+</body>
+</html>
